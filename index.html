@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>점프 점프! 코인 먹기</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #f0f0f0;
+            font-family: 'Arial', sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            background: linear-gradient(to bottom, #70c5ce 0%, #ffffff 100%);
+        }
+        canvas {
+            display: block;
+        }
+        /* UI 스타일 */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 5;
+            pointer-events: none;
+        }
+        .stat-item {
+            font-size: 20px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 5px;
+            background: rgba(255, 255, 255, 0.5);
+            padding: 5px 15px;
+            border-radius: 10px;
+        }
+        /* 메뉴 화면 */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        .menu-card {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        button {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: white;
+            background: #ff4757;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        button:active { transform: scale(0.9); }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui-layer">
+        <div class="stat-item">점수: <span id="score">0</span></div>
+        <div class="stat-item">생명: <span id="lives">❤️❤️❤️</span></div>
+    </div>
+
+    <div id="start-screen" class="overlay">
+        <div class="menu-card">
+            <h1>점프 게임</h1>
+            <p>스페이스바 또는 화면 터치로 점프!</p>
+            <p>장애물(돌)을 피하고 코인을 드세요.</p>
+            <button onclick="startGame()">게임 시작</button>
+        </div>
+    </div>
+
+    <div id="game-over-screen" class="overlay hidden">
+        <div class="menu-card">
+            <h1 style="color: #e74c3c;">게임 오버!</h1>
+            <h2 id="final-score">최종 점수: 0</h2>
+            <button onclick="resetGame()">다시 도전</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const livesElement = document.getElementById('lives');
+    const finalScoreElement = document.getElementById('final-score');
+
+    // 게임 설정
+    let score = 0;
+    let lives = 3;
+    let gameActive = false;
+    let gameSpeed = 5;
+    let lastTime = 0;
+    let scoreTimer = 0;
+
+    // 캐릭터 설정
+    const player = {
+        x: 50,
+        y: 0,
+        width: 40,
+        height: 40,
+        color: '#ff9f43',
+        dy: 0,
+        jumpForce: 12,
+        gravity: 0.6,
+        grounded: false,
+        isInvincible: false // 충돌 후 잠시 무적 상태
+    };
+
+    let obstacles = [];
+    let coins = [];
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.y = canvas.height - 100 - player.height;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // 입력 처리
+    function jump() {
+        if (player.grounded && gameActive) {
+            player.dy = -player.jumpForce;
+            player.grounded = false;
+        }
+    }
+
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') jump(); });
+    window.addEventListener('touchstart', (e) => { e.preventDefault(); jump(); }, { passive: false });
+
+    // 장애물(돌) 클래스
+    class Obstacle {
+        constructor() {
+            this.width = 40 + Math.random() * 20;
+            this.height = 30 + Math.random() * 20;
+            this.x = canvas.width;
+            this.y = canvas.height - 100 - this.height;
+            this.color = '#576574';
+        }
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+        }
+        update() {
+            this.x -= gameSpeed;
+        }
+    }
+
+    // 코인 클래스
+    class Coin {
+        constructor() {
+            this.radius = 15;
+            this.x = canvas.width;
+            // 코인은 공중에 불규칙한 높이로 생성
+            this.y = canvas.height - 150 - Math.random() * 150;
+            this.color = '#f1c40f';
+        }
+        draw() {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            ctx.strokeStyle = '#d35400';
+            ctx.stroke();
+        }
+        update() {
+            this.x -= gameSpeed;
+        }
+    }
+
+    function startGame() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('game-over-screen').classList.add('hidden');
+        resetStats();
+        gameActive = true;
+        lastTime = performance.now();
+        requestAnimationFrame(animate);
+    }
+
+    function resetStats() {
+        score = 0;
+        lives = 3;
+        gameSpeed = 5;
+        scoreTimer = 0;
+        obstacles = [];
+        coins = [];
+        updateUI();
+    }
+
+    function resetGame() {
+        resetStats();
+        startGame();
+    }
+
+    function updateUI() {
+        scoreElement.innerText = score;
+        livesElement.innerText = "❤️".repeat(lives);
+    }
+
+    function animate(timestamp) {
+        if (!gameActive) return;
+
+        const deltaTime = timestamp - lastTime;
+        lastTime = timestamp;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 1. 바닥 그리기
+        ctx.fillStyle = '#2ed573';
+        ctx.fillRect(0, canvas.height - 100, canvas.width, 100);
+
+        // 2. 캐릭터 중력 및 물리 로직
+        player.y += player.dy;
+        if (player.y + player.height < canvas.height - 100) {
+            player.dy += player.gravity;
+            player.grounded = false;
+        } else {
+            player.y = canvas.height - 100 - player.height;
+            player.dy = 0;
+            player.grounded = true;
+        }
+
+        // 캐릭터 그리기 (무적 상태일 때 깜빡임)
+        if (!player.isInvincible || Math.floor(timestamp / 100) % 2 === 0) {
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+        }
+
+        // 3. 생존 점수 (2초마다 10점)
+        scoreTimer += deltaTime;
+        if (scoreTimer >= 2000) {
+            score += 10;
+            scoreTimer = 0;
+            gameSpeed += 0.1; // 갈수록 조금씩 빨라짐
+            updateUI();
+        }
+
+        // 4. 장애물 처리
+        if (Math.random() < 0.01) obstacles.push(new Obstacle());
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            obstacles[i].update();
+            obstacles[i].draw();
+
+            // 충돌 감지 (돌)
+            if (!player.isInvincible &&
+                player.x < obstacles[i].x + obstacles[i].width &&
+                player.x + player.width > obstacles[i].x &&
+                player.y < obstacles[i].y + obstacles[i].height &&
+                player.y + player.height > obstacles[i].y) {
+                
+                lives--;
+                updateUI();
+                if (lives <= 0) {
+                    endGame();
+                } else {
+                    // 무적 상태 부여
+                    player.isInvincible = true;
+                    setTimeout(() => player.isInvincible = false, 1500);
+                }
+                obstacles.splice(i, 1);
+                continue;
+            }
+
+            if (obstacles[i].x + obstacles[i].width < 0) obstacles.splice(i, 1);
+        }
+
+        // 5. 코인 처리
+        if (Math.random() < 0.005) coins.push(new Coin());
+        for (let i = coins.length - 1; i >= 0; i--) {
+            coins[i].update();
+            coins[i].draw();
+
+            // 충돌 감지 (코인)
+            const dx = (player.x + player.width/2) - coins[i].x;
+            const dy = (player.y + player.height/2) - coins[i].y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < player.width/2 + coins[i].radius) {
+                score += 100;
+                updateUI();
+                coins.splice(i, 1);
+                continue;
+            }
+
+            if (coins[i].x + 20 < 0) coins.splice(i, 1);
+        }
+
+        requestAnimationFrame(animate);
+    }
+
+    function endGame() {
+        gameActive = false;
+        finalScoreElement.innerText = "최종 점수: " + score;
+        document.getElementById('game-over-screen').classList.remove('hidden');
+    }
+</script>
+
+</body>
+</html>
